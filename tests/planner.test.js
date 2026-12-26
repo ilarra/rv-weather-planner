@@ -10,6 +10,7 @@ import {
   scoreTravelDay,
   scoreSkiDay,
   scoreDestinationDays,
+  resolveUpcomingWeekend,
   getCandidateStartIndices,
   findBestWindow,
 } from '../src/scoring.js';
@@ -121,6 +122,52 @@ test('candidate start indices respect weekend and midweek modes', () => {
 
   const mid = getCandidateStartIndices(dates, 3, 'midweek');
   assert.ok(mid.every((i) => i >= 2 && i <= 4), `Midweek 3-day starts should fall Mon–Fri, got ${mid}`);
+});
+
+test('resolveUpcomingWeekend locks exact upcoming weekend dates and trip length for any day of week', () => {
+  // Starting Saturday Dec 26 -> Sat 26–Sun 27 (2 days)
+  const satStart = [
+    '2026-12-26', '2026-12-27', '2026-12-28', '2026-12-29', '2026-12-30',
+    '2026-12-31', '2027-01-01', '2027-01-02', '2027-01-03', '2027-01-04',
+  ];
+  assert.deepEqual(resolveUpcomingWeekend(satStart), {
+    startIdx: 0,
+    tripDays: 2,
+    startDate: '2026-12-26',
+    endDate: '2026-12-27',
+  });
+  assert.deepEqual(getCandidateStartIndices(satStart, 2, 'upcoming-weekend'), [0]);
+
+  // Starting Tuesday Dec 29 -> Fri Jan 1–Sun Jan 3 (3 days)
+  const tueStart = [
+    '2026-12-29', '2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02',
+    '2027-01-03', '2027-01-04', '2027-01-05', '2027-01-06', '2027-01-07',
+  ];
+  assert.deepEqual(resolveUpcomingWeekend(tueStart), {
+    startIdx: 3,
+    tripDays: 3,
+    startDate: '2027-01-01',
+    endDate: '2027-01-03',
+  });
+  assert.deepEqual(getCandidateStartIndices(tueStart, 3, 'upcoming-weekend'), [3]);
+
+  // Starting Friday Jan 1 -> Fri Jan 1–Sun Jan 3 (3 days)
+  const friStart = tueStart.slice(3);
+  assert.deepEqual(resolveUpcomingWeekend(friStart), {
+    startIdx: 0,
+    tripDays: 3,
+    startDate: '2027-01-01',
+    endDate: '2027-01-03',
+  });
+
+  // Starting Sunday Dec 27 -> skips today's ending Sunday, picks next Fri Jan 1–Sun Jan 3 (3 days)
+  const sunStart = satStart.slice(1);
+  assert.deepEqual(resolveUpcomingWeekend(sunStart), {
+    startIdx: 5,
+    tripDays: 3,
+    startDate: '2027-01-01',
+    endDate: '2027-01-03',
+  });
 });
 
 test('combined itinerary optimizer chases dry weather across complementary stops', () => {

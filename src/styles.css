@@ -199,6 +199,13 @@ h1 {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
 }
+.preset-row.preset-row-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.ctrl-select:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
 .preset-card {
   text-align: left;
   padding: 11px 14px;
@@ -797,9 +804,10 @@ h1 {
   .combo-grid { grid-template-columns: 1fr; }
   .cluster-board { grid-template-columns: 1fr; }
   .watchlist-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .preset-row.preset-row-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 640px) {
-  .preset-row { grid-template-columns: 1fr; }
+  .preset-row, .preset-row.preset-row-4 { grid-template-columns: 1fr; }
   .spotlight-pair { grid-template-columns: 1fr; }
   .watchlist-grid { grid-template-columns: 1fr; }
 }

@@ -254,11 +254,58 @@ export function scoreDestinationDays(dest, dailyDays, options = {}) {
 }
 
 /**
+ * Resolve the exact "Upcoming Weekend" window (both startIdx and tripDays)
+ * from the 10-day forecast dates array:
+ *   - Saturday: this weekend Sat–Sun (2 days: [0, 1])
+ *   - Friday: this weekend Fri–Sun (3 days: [0, 1, 2])
+ *   - Mon–Thu or Sun: next Fri–Sun (3 days) if present, else next Sat–Sun (2 days).
+ */
+export function resolveUpcomingWeekend(dates) {
+  if (!dates || !dates.length) {
+    return { startIdx: 0, tripDays: 2, startDate: null, endDate: null };
+  }
+  const dows = dates.map((d) => new Date(`${d}T12:00:00Z`).getUTCDay());
+  const todayDow = dows[0];
+
+  // If today is Saturday and Sunday is in forecast -> Sat–Sun (2 days)
+  if (todayDow === 6 && dates.length >= 2) {
+    return { startIdx: 0, tripDays: 2, startDate: dates[0], endDate: dates[1] };
+  }
+  // If today is Friday and Sat+Sun are in forecast -> Fri–Sun (3 days)
+  if (todayDow === 5 && dates.length >= 3) {
+    return { startIdx: 0, tripDays: 3, startDate: dates[0], endDate: dates[2] };
+  }
+
+  // Otherwise (Mon–Thu or Sun), find the next Fri–Sun 3-day weekend
+  for (let i = 1; i <= dates.length - 3; i++) {
+    if (dows[i] === 5 && dows[i + 1] === 6 && dows[i + 2] === 0) {
+      return { startIdx: i, tripDays: 3, startDate: dates[i], endDate: dates[i + 2] };
+    }
+  }
+  // Fallback to next Sat–Sun 2-day weekend
+  for (let i = 0; i <= dates.length - 2; i++) {
+    if (dows[i] === 6 && dows[i + 1] === 0) {
+      return { startIdx: i, tripDays: 2, startDate: dates[i], endDate: dates[i + 1] };
+    }
+  }
+  return {
+    startIdx: 0,
+    tripDays: Math.min(2, dates.length),
+    startDate: dates[0],
+    endDate: dates[Math.min(1, dates.length - 1)],
+  };
+}
+
+/**
  * Find candidate start indices inside a 10-day forecast for a given window mode.
- * windowMode: 'best' | 'weekend' | 'midweek' | 'today' | 'custom'
+ * windowMode: 'best' | 'upcoming-weekend' | 'weekend' | 'midweek' | 'today' | 'custom'
  */
 export function getCandidateStartIndices(dates, tripDays, windowMode = 'best', customStartIndex = 0) {
   const maxStart = Math.max(0, dates.length - tripDays);
+  if (windowMode === 'upcoming-weekend') {
+    const wk = resolveUpcomingWeekend(dates);
+    return [clamp(wk.startIdx, 0, Math.max(0, dates.length - wk.tripDays))];
+  }
   if (windowMode === 'today') return [0];
   if (windowMode === 'custom') return [clamp(customStartIndex, 0, maxStart)];
 
@@ -266,7 +313,7 @@ export function getCandidateStartIndices(dates, tripDays, windowMode = 'best', c
   for (let i = 0; i <= maxStart; i++) all.push(i);
 
   if (windowMode === 'weekend') {
-    // Prefer windows starting Friday (5) or Saturday (6), or containing Sat+Sun
+    // Prefer windows containing Sat+Sun
     const wknd = all.filter((i) => {
       const slice = dates.slice(i, i + tripDays);
       const dows = slice.map((d) => new Date(`${d}T12:00:00Z`).getUTCDay());

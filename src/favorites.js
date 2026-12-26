@@ -249,7 +249,7 @@ export function parseViewStateFromSearch(searchStr) {
     const days = Number(p.get('days'));
     if (days >= 2 && days <= 10) out.tripDays = days;
     const win = p.get('win');
-    if (['best', 'weekend', 'midweek', 'today', 'custom'].includes(win)) out.windowMode = win;
+    if (['best', 'upcoming-weekend', 'weekend', 'midweek', 'today', 'custom'].includes(win)) out.windowMode = win;
     const cat = p.get('cat');
     if (['all', 'favorites', 'seaside', 'city', 'ski', 'nature'].includes(cat)) out.categoryFilter = cat;
     if (p.has('sea')) {

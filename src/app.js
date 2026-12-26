@@ -9,6 +9,7 @@ import {
 import {
   describeWeatherCode,
   scoreDestinationDays,
+  resolveUpcomingWeekend,
   getCandidateStartIndices,
   findBestWindow,
 } from './scoring.js';
@@ -157,14 +158,22 @@ function computeModel() {
   const forecasts = state.forecastPayload?.forecasts || {};
   const firstEntry = Object.values(forecasts)[0];
   const dates = firstEntry?.days?.map((d) => d.date) || [];
-  const candidateStarts = getCandidateStartIndices(dates, state.tripDays, state.windowMode, state.customStartIndex);
+  const upcomingWeekend = resolveUpcomingWeekend(dates);
+  const effectiveTripDays =
+    state.windowMode === 'upcoming-weekend' ? upcomingWeekend.tripDays : state.tripDays;
+  const candidateStarts = getCandidateStartIndices(
+    dates,
+    effectiveTripDays,
+    state.windowMode,
+    state.customStartIndex
+  );
 
   const allEvaluated = DESTINATIONS.filter((d) => forecasts[d.id]?.days?.length).map((dest) => {
     const drive = estimateDrive(origin, dest);
     const scoredDays = scoreDestinationDays(dest, forecasts[dest.id].days, {
       seasideBonus: state.seasideBonus,
     });
-    const bestWindow = findBestWindow(scoredDays, state.tripDays, candidateStarts);
+    const bestWindow = findBestWindow(scoredDays, effectiveTripDays, candidateStarts);
     return {
       dest,
       drive,
@@ -196,7 +205,7 @@ function computeModel() {
   const itineraries = buildCombinedItineraries({
     origin,
     evaluated: filtered,
-    tripDays: state.tripDays,
+    tripDays: effectiveTripDays,
     candidateStarts,
     maxDistanceKm: state.maxDistanceKm,
     limit: 6,
@@ -205,7 +214,14 @@ function computeModel() {
   // Also compute cluster comparison leaders (all clusters evaluated at representative trip lengths)
   const clusterBoards = ['quick', 'mid', 'week'].map((cid) => {
     const meta = CLUSTER_META[cid];
-    const clusterDays = cid === 'quick' ? Math.min(state.tripDays, 3) : cid === 'mid' ? Math.max(3, Math.min(state.tripDays, 5)) : Math.max(5, state.tripDays);
+    const clusterDays =
+      state.windowMode === 'upcoming-weekend'
+        ? upcomingWeekend.tripDays
+        : cid === 'quick'
+        ? Math.min(effectiveTripDays, 3)
+        : cid === 'mid'
+        ? Math.max(3, Math.min(effectiveTripDays, 5))
+        : Math.max(5, effectiveTripDays);
     const cStarts = getCandidateStartIndices(dates, clusterDays, state.windowMode, state.customStartIndex);
     const items = allEvaluated
       .filter((e) => e.cluster === cid && e.matchesFilter)
@@ -229,6 +245,8 @@ function computeModel() {
   return {
     origin,
     dates,
+    upcomingWeekend,
+    effectiveTripDays,
     allEvaluated,
     filtered,
     favoritesEvaluated,
@@ -481,10 +499,14 @@ function render() {
   document.documentElement.setAttribute('data-theme', state.theme);
 
   const model = computeModel();
-  const { origin, dates, filtered, itineraries, clusterBoards, pulse } = model;
+  const { origin, dates, upcomingWeekend, effectiveTripDays, filtered, itineraries, clusterBoards, pulse } = model;
   const topSingle = filtered[0] || null;
   const topCombo = itineraries[0] || null;
   const selectedItinerary = itineraries.find((it) => it.id === state.selectedItineraryId) || null;
+  const upcomingLabel = upcomingWeekend.startDate
+    ? `${fmtDateRange(upcomingWeekend.startDate, upcomingWeekend.endDate)} · ${upcomingWeekend.tripDays}d`
+    : '2–3d';
+  const isUpcomingWeekend = state.windowMode === 'upcoming-weekend';
 
   const updatedLabel = state.forecastPayload?.fetchedAt
     ? new Date(state.forecastPayload.fetchedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -532,12 +554,19 @@ function render() {
 
       <!-- Control Deck -->
       <section class="card controls-deck" aria-label="Trip filters">
-        <div class="preset-row">
+        <div class="preset-row preset-row-4">
+          <button class="preset-card ${isUpcomingWeekend ? 'is-active' : ''}" data-preset="upcoming-weekend">
+            <div class="preset-top">
+              <span class="preset-title">📅 Upcoming Weekend</span>
+              <span class="preset-km">${esc(upcomingLabel)}</span>
+            </div>
+            <div class="preset-sub">Locks dates &amp; length · ≤ 150 km</div>
+          </button>
           ${['quick', 'mid', 'week']
             .map((key) => {
               const c = CLUSTER_META[key];
               return `
-                <button class="preset-card ${state.activePreset === key ? 'is-active' : ''}" data-preset="${key}">
+                <button class="preset-card ${!isUpcomingWeekend && state.activePreset === key ? 'is-active' : ''}" data-preset="${key}">
                   <div class="preset-top">
                     <span class="preset-title">${esc(c.label)}</span>
                     <span class="preset-km">${esc(c.rangeLabel)}</span>
@@ -551,10 +580,10 @@ function render() {
 
         <div class="filter-grid">
           <div class="ctrl-group">
-            <label class="ctrl-label" for="days-select">Trip Length</label>
-            <select class="ctrl-select" id="days-select">
+            <label class="ctrl-label" for="days-select">Trip Length${isUpcomingWeekend ? ' (Weekend)' : ''}</label>
+            <select class="ctrl-select" id="days-select" ${isUpcomingWeekend ? 'disabled title="Locked to Upcoming Weekend dates"' : ''}>
               ${[2, 3, 4, 5, 6, 7, 8, 9, 10]
-                .map((n) => `<option value="${n}" ${n === state.tripDays ? 'selected' : ''}>${n} days</option>`)
+                .map((n) => `<option value="${n}" ${n === effectiveTripDays ? 'selected' : ''}>${n} days</option>`)
                 .join('')}
             </select>
           </div>
@@ -562,8 +591,11 @@ function render() {
           <div class="ctrl-group">
             <label class="ctrl-label" for="window-select">Departure Window</label>
             <select class="ctrl-select" id="window-select">
+              <option value="upcoming-weekend" ${state.windowMode === 'upcoming-weekend' ? 'selected' : ''}>Upcoming weekend (${esc(
+    upcomingLabel
+  )})</option>
               <option value="best" ${state.windowMode === 'best' ? 'selected' : ''}>Best window (next 10d)</option>
-              <option value="weekend" ${state.windowMode === 'weekend' ? 'selected' : ''}>Weekend (Sat–Sun)</option>
+              <option value="weekend" ${state.windowMode === 'weekend' ? 'selected' : ''}>Any weekend (Sat–Sun)</option>
               <option value="midweek" ${state.windowMode === 'midweek' ? 'selected' : ''}>Midweek (Mon–Fri)</option>
               <option value="today" ${state.windowMode === 'today' ? 'selected' : ''}>Leave today</option>
               <option value="custom" ${state.windowMode === 'custom' ? 'selected' : ''}>Pick start date…</option>
@@ -667,7 +699,7 @@ function render() {
         <div class="right-stack">
           <div class="spotlight-pair">
             <div class="spot-card" data-select-dest="${topSingle ? esc(topSingle.dest.id) : ''}">
-              <div class="spot-kicker">#1 Single Base (${state.tripDays}d · ≤${state.maxDistanceKm} km)</div>
+              <div class="spot-kicker">#1 Single Base (${effectiveTripDays}d · ≤${state.maxDistanceKm} km)</div>
               <div class="spot-name">${topSingle ? esc(topSingle.dest.name) : 'None in range'}</div>
               <div class="spot-meta">
                 ${
@@ -700,9 +732,9 @@ function render() {
       <section>
         <div class="section-head">
           <h2>Smart Combined RV Itineraries</h2>
-          <span class="section-sub">Multi-stop weather-chasing loops optimized for ${state.tripDays} days within ${
-    state.maxDistanceKm
-  } km one-way</span>
+          <span class="section-sub">Multi-stop weather-chasing loops optimized for ${effectiveTripDays} days${
+    isUpcomingWeekend ? ` (${fmtDateRange(upcomingWeekend.startDate, upcomingWeekend.endDate)})` : ''
+  } within ${state.maxDistanceKm} km one-way</span>
         </div>
         <div class="combo-grid" style="margin-top:10px;">
           ${
@@ -776,14 +808,18 @@ function render() {
       <section>
         <div class="section-head">
           <h2>10-Day Destination Weather Matrix</h2>
-          <span class="section-sub">Outlined cells show each place's best ${state.tripDays}-day window · click any row for 7 m RV parking tips</span>
+          <span class="section-sub">Outlined cells show ${
+            isUpcomingWeekend
+              ? `the upcoming weekend (${fmtDateRange(upcomingWeekend.startDate, upcomingWeekend.endDate)})`
+              : `each place's best ${effectiveTripDays}-day window`
+          } · click any row for 7 m RV parking tips</span>
         </div>
         <div class="matrix-wrap" style="margin-top:10px;">
           <table class="matrix-table">
             <thead>
               <tr>
                 <th>Destination &amp; Distance</th>
-                <th>Best ${state.tripDays}d</th>
+                <th>${isUpcomingWeekend ? 'Wknd' : `Best ${effectiveTripDays}d`}</th>
                 <th>Good</th>
                 ${dates.map((d) => `<th>${fmtDateShort(d)}</th>`).join('')}
               </tr>
@@ -916,6 +952,10 @@ function bindEvents() {
 
   root.querySelector('#window-select')?.addEventListener('change', (e) => {
     state.windowMode = e.target.value;
+    if (state.windowMode === 'upcoming-weekend') {
+      const model = computeModel();
+      state.tripDays = model.upcomingWeekend.tripDays;
+    }
     state.selectedItineraryId = null;
     render();
   });
@@ -937,10 +977,24 @@ function bindEvents() {
   root.querySelectorAll('[data-preset]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const key = btn.getAttribute('data-preset');
+      if (key === 'upcoming-weekend') {
+        const model = computeModel();
+        state.windowMode = 'upcoming-weekend';
+        state.activePreset = 'quick';
+        state.maxDistanceKm = 150;
+        state.tripDays = model.upcomingWeekend.tripDays;
+        state.selectedItineraryId = null;
+        state.inspectorMode = 'dest';
+        render();
+        return;
+      }
       const meta = CLUSTER_META[key];
       state.activePreset = key;
       state.maxDistanceKm = meta.maxKm;
       state.tripDays = meta.defaultDays;
+      if (state.windowMode === 'upcoming-weekend') {
+        state.windowMode = 'best';
+      }
       state.selectedItineraryId = null;
       state.inspectorMode = 'dest';
       render();
